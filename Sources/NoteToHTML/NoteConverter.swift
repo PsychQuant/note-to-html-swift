@@ -137,6 +137,22 @@ public struct NoteConverter: DocumentConverter {
         parts.append("\"pageWidth\":\(String(format: "%.1f", note.pageWidth))")
         parts.append("\"pageHeight\":\(String(format: "%.1f", note.pageHeight))")
 
+        // Per-page Y bounds (note-core-swift 0.1.4+). When populated, the JS
+        // player uses these for accurate per-page clipping in print/export
+        // mode (see PsychQuant/macdoc#77). Falls back to pageHeight × pageCount
+        // even-split when absent.
+        if !note.pageBounds.isEmpty {
+            var pbJSON: [String] = []
+            for pb in note.pageBounds {
+                pbJSON.append(
+                    "{\"yStart\":\(String(format: "%.1f", pb.yStart))," +
+                    "\"yEnd\":\(String(format: "%.1f", pb.yEnd))," +
+                    "\"pageNumber\":\(pb.documentPageNumber)}"
+                )
+            }
+            parts.append("\"pageBounds\":[\(pbJSON.joined(separator: ","))]")
+        }
+
         // Handwriting index
         if let index = note.handwritingIndex {
             var indexJSON: [String] = []

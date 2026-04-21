@@ -379,39 +379,75 @@ public struct PlayerTemplate {
             var printDiv = document.getElementById('print-container');
             // Clear previous
             while (printDiv.firstChild) printDiv.removeChild(printDiv.firstChild);
+            // Per-page bounds: prefer data.pageBounds (note-core-swift 0.1.4+)
+            // else fall back to equal-split pageH × pageCount. This is the
+            // #77 fix path: exact gutter-driven boundaries instead of drift-
+            // prone multiplication.
+            var pageBounds = data.pageBounds || null;
+            function pageYStart(pi) {
+                return pageBounds && pageBounds[pi] ? pageBounds[pi].yStart : pi * pageH;
+            }
+            function pageYEnd(pi) {
+                return pageBounds && pageBounds[pi] ? pageBounds[pi].yEnd : (pi + 1) * pageH;
+            }
+            // Allocate a stroke to its majority-overlap page (3+ page spans
+            // use midpoint). Prevents cross-boundary cuts per #77.
+            function allocateStroke(minSy, maxSy) {
+                var bestIdx = -1, bestOverlap = -1, overlapPages = 0;
+                for (var api = 0; api < pageCount; api++) {
+                    var ys = pageYStart(api), ye = pageYEnd(api);
+                    var overlap = Math.max(0, Math.min(maxSy, ye) - Math.max(minSy, ys));
+                    if (overlap > 0) {
+                        overlapPages++;
+                        if (overlap > bestOverlap) { bestOverlap = overlap; bestIdx = api; }
+                    }
+                }
+                if (overlapPages >= 3) {
+                    var midY = (minSy + maxSy) / 2;
+                    for (var mpi = 0; mpi < pageCount; mpi++) {
+                        if (midY >= pageYStart(mpi) && midY < pageYEnd(mpi)) return mpi;
+                    }
+                }
+                return bestIdx;
+            }
             // Render each page to a separate canvas
             var scale = 2;  // HiDPI
-            var cw = pageW * scale;
-            var ch = pageH * scale;
             for (var pi = 0; pi < pageCount; pi++) {
+                var pYStart = pageYStart(pi);
+                var pYEnd = pageYEnd(pi);
+                var pHActual = pYEnd - pYStart;
                 var pc = document.createElement('canvas');
-                pc.width = cw;
-                pc.height = ch;
+                pc.width = pageW * scale;
+                pc.height = pHActual * scale;
                 pc.style.width = pageW + 'pt';
-                pc.style.height = pageH + 'pt';
+                pc.style.height = pHActual + 'pt';
                 var pctx = pc.getContext('2d');
                 pctx.scale(scale, scale);
-                // White background
                 pctx.fillStyle = '#fff';
-                pctx.fillRect(0, 0, pageW, pageH);
-                // Translate so page content starts at y=0
-                pctx.translate(0, -pi * pageH);
-                // Draw images
+                pctx.fillRect(0, 0, pageW, pHActual);
+                // Translate so page content (at pYStart in note coords) starts at y=0
+                pctx.translate(0, -pYStart);
+                // Draw images (bounding-box overlap allocation)
                 for (var ii = 0; ii < loadedImages.length; ii++) {
                     var img = loadedImages[ii];
                     if (img.el && img.el.complete) {
                         var imgH = img.h || img.el.naturalHeight;
-                        if (img.y + imgH > pi * pageH && img.y < (pi + 1) * pageH) {
+                        if (allocateStroke(img.y, img.y + imgH) === pi) {
                             pctx.drawImage(img.el, img.x, img.y, img.w || img.el.naturalWidth, imgH);
                         }
                     }
                 }
-                // Draw strokes
+                // Draw strokes (bounding-box overlap allocation — no first-point cut)
                 for (var si = 0; si < curves.length; si++) {
                     var sc = curves[si];
                     var spts = sc.p;
                     if (spts.length < 2) continue;
-                    if (spts[0][1] < pi * pageH - 50 || spts[0][1] > (pi + 1) * pageH + 50) continue;
+                    var sMinY = spts[0][1], sMaxY = spts[0][1];
+                    for (var sk = 1; sk < spts.length; sk++) {
+                        if (spts[sk][1] < sMinY) sMinY = spts[sk][1];
+                        if (spts[sk][1] > sMaxY) sMaxY = spts[sk][1];
+                    }
+                    if (allocateStroke(sMinY, sMaxY) !== pi) continue;
                     pctx.beginPath();
                     pctx.moveTo(spts[0][0], spts[0][1]);
                     for (var sj = 1; sj < spts.length; sj++) {
